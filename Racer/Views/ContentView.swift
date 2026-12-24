@@ -1,4 +1,5 @@
 // 改动记录：2026-12-24 新建 tvOS 赛车游戏：伪3D公路、手柄陀螺仪转向、RT油门、LT刹车、A键开始/重开
+// 改动记录：2026-12-24 背景改用生成风景图（晚霞雪山海滨城市，带视差偏移）
 // 改动记录：2026-12-24 车辆改用生成图片精灵（红/蓝/黄/绿四色尾部图，抠图透明底）
 // 改动记录：2026-12-24 画质增强（分层远景/云/路灯树木/草地条纹/车身渐变高光/暗角）+ 氮气加速（X/RB，超车积攒、喷火速度线）
 import SwiftUI
@@ -188,44 +189,10 @@ struct ContentView: View {
 
     private func draw(ctx: inout GraphicsContext, size: CGSize) {
         let w = size.width, h = size.height
-        let horizon = h * 0.42
-        // Sky
-        ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: horizon)),
-                 with: .linearGradient(Gradient(colors: [.indigo, .orange.opacity(0.85)]),
-                                       startPoint: .zero, endPoint: CGPoint(x: 0, y: horizon)))
-        // Sun
-        let sun = CGRect(x: w * 0.72, y: horizon * 0.28, width: 110, height: 110)
-        ctx.fill(Path(ellipseIn: sun), with: .color(.yellow.opacity(0.95)))
-        // Clouds (parallax drift)
-        for i in 0..<7 {
-            let cx = (Double(i) * 0.17 + 0.05 - (game.distance * 0.0006).truncatingRemainder(dividingBy: 1.2))
-            let x = (cx < 0 ? cx + 1.2 : cx) * w
-            let y = horizon * (0.12 + Double(i % 3) * 0.16)
-            let cw = w * (0.1 + Double(i % 3) * 0.03)
-            for k in 0..<3 {
-                ctx.fill(Path(ellipseIn: CGRect(x: x + Double(k) * cw * 0.32, y: y + Double(k % 2) * 8,
-                                                width: cw * 0.55, height: cw * 0.2)),
-                         with: .color(.white.opacity(0.75)))
-            }
-        }
-        // Far mountains
-        var fm = Path(); fm.move(to: CGPoint(x: 0, y: horizon))
-        for (fx, fy) in [(0.12, 0.38), (0.28, 0.62), (0.42, 0.34), (0.6, 0.58), (0.78, 0.36), (1.0, 0.55)] {
-            fm.addLine(to: CGPoint(x: w * fx, y: horizon * fy))
-        }
-        fm.addLine(to: CGPoint(x: w, y: horizon)); fm.closeSubpath()
-        ctx.fill(fm, with: .color(.indigo.opacity(0.45)))
-        // Mountains
-        var m = Path()
-        m.move(to: CGPoint(x: 0, y: horizon))
-        let peaks: [(Double, Double)] = [(0.08, 0.55), (0.18, 0.8), (0.3, 0.45), (0.45, 0.72),
-                                         (0.58, 0.5), (0.7, 0.78), (0.85, 0.48), (1.0, 0.7)]
-        for (fx, fy) in peaks { m.addLine(to: CGPoint(x: w * fx, y: horizon * fy)) }
-        m.addLine(to: CGPoint(x: w, y: horizon)); m.closeSubpath()
-        ctx.fill(m, with: .color(.purple.opacity(0.55)))
-        // Ground
-        ctx.fill(Path(CGRect(x: 0, y: horizon, width: w, height: h - horizon)),
-                 with: .color(Color(red: 0.16, green: 0.42, blue: 0.2)))
+        let horizon = h * 0.62
+        // Scenic background image with parallax shift
+        let shift = -game.playerX * w * 0.02 - game.curve * w * 0.012
+        ctx.draw(Image("bg"), in: CGRect(x: -w * 0.04 + shift, y: 0, width: w * 1.08, height: h))
 
         // Road segments from horizon to bottom
         let segments = 28
@@ -243,9 +210,10 @@ struct ContentView: View {
             let half1 = roadHalfBottom * pow(t1, 1.15) + 6
             let band = Int(worldZ * 2.2) % 2 == 0
             // Grass stripes
-            ctx.fill(Path(CGRect(x: 0, y: y0, width: w, height: y1 - y0 + 1)),
-                     with: .color(band ? Color(red: 0.15, green: 0.44, blue: 0.2)
-                                       : Color(red: 0.12, green: 0.38, blue: 0.17)))
+            if band {
+                ctx.fill(Path(CGRect(x: 0, y: y0, width: w, height: y1 - y0 + 1)),
+                         with: .color(.black.opacity(0.07)))
+            }
             // Rumble strips
             var strip = Path()
             strip.move(to: CGPoint(x: cx0 - half0 * 1.09, y: y0))
