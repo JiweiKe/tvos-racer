@@ -1,4 +1,5 @@
 // 改动记录：2026-12-24 新建 tvOS 赛车游戏：伪3D公路、手柄陀螺仪转向、RT油门、LT刹车、A键开始/重开
+// 改动记录：2026-12-24 修复粗糙感：声效接入、路面60段细化+噪点纹理、背景视差滚动、路边物加密、车流相对速度提升、车身振动
 // 改动记录：2026-12-24 背景改用生成风景图（晚霞雪山海滨城市，带视差偏移）
 // 改动记录：2026-12-24 车辆改用生成图片精灵（红/蓝/黄/绿四色尾部图，抠图透明底）
 // 改动记录：2026-12-24 画质增强（分层远景/云/路灯树木/草地条纹/车身渐变高光/暗角）+ 氮气加速（X/RB，超车积攒、喷火速度线）
@@ -38,6 +39,7 @@ final class GameState: ObservableObject {
         playerX = 0; speed = 0; distance = 0; curve = 0
         cars = []; spawnTimer = 0.5; score = 0
         crashed = false; running = true
+        SoundEngine.shared.start(); SoundEngine.shared.beep()
         gyroZero = nil; gyroSteer = 0; nitro = 0.5; nitroActive = false
     }
 
@@ -56,7 +58,7 @@ final class GameState: ObservableObject {
 
         spawnTimer -= dt * (0.4 + speed)
         if spawnTimer <= 0 {
-            spawnTimer = Double.random(in: 0.7...1.4)
+            spawnTimer = Double.random(in: 0.45...0.9)
             let lane = [-0.66, 0.0, 0.66].randomElement()!
             if !cars.contains(where: { $0.z > 0.85 && abs($0.lane - lane) < 0.1 }) {
                 cars.append(TrafficCar(lane: lane, z: 1.0,
@@ -65,21 +67,24 @@ final class GameState: ObservableObject {
             }
         }
         for i in cars.indices {
-            cars[i].z -= (speed - cars[i].speed * 0.55) * dt * 0.55
+            cars[i].z -= (speed - cars[i].speed * 0.45) * dt * 0.85
         }
         let before = cars.count
         cars.removeAll { $0.z < -0.08 }
-        if cars.count < before && running { nitro = min(1, nitro + 0.18) }  // overtake bonus
+        if cars.count < before && running { nitro = min(1, nitro + 0.18); SoundEngine.shared.whoosh() }
         if !nitroActive { nitro = min(1, nitro + dt * 0.02) }
         for car in cars where car.z < 0.055 && car.z > -0.02 {
             if abs(car.lane - playerX) < 0.34 {
-                crashed = true; running = false
+                crashed = true; running = false; SoundEngine.shared.crash()
                 if score > best {
                     best = score
                     UserDefaults.standard.set(best, forKey: "racerBest")
                 }
             }
         }
+        SoundEngine.shared.speedRatio = speed
+        SoundEngine.shared.nitroOn = nitroActive
+        SoundEngine.shared.running = running
         objectWillChange.send()
     }
 
@@ -112,7 +117,7 @@ final class GameState: ObservableObject {
             speed = min(1.38, speed + dt * 0.85)
             shake = Double.random(in: -1...1)
         } else if throttle > 0.05 {
-            speed = min(1.0, speed + throttle * dt * 0.45)
+            speed = min(1.0, speed + throttle * dt * 0.7)
         } else if !nitroActive {
             speed = max(0.0, speed - dt * 0.12)
         }
@@ -191,11 +196,13 @@ struct ContentView: View {
         let w = size.width, h = size.height
         let horizon = h * 0.62
         // Scenic background image with parallax shift
-        let shift = -game.playerX * w * 0.02 - game.curve * w * 0.012
-        ctx.draw(Image("bg"), in: CGRect(x: -w * 0.04 + shift, y: 0, width: w * 1.08, height: h))
+        let shift = -game.playerX * w * 0.045 - game.curve * w * 0.03
+            - sin(game.distance * 0.01) * w * 0.015
+        let bob = sin(game.distance * 0.9) * game.speed * 3
+        ctx.draw(Image("bg"), in: CGRect(x: -w * 0.06 + shift, y: bob - 6, width: w * 1.12, height: h + 12))
 
         // Road segments from horizon to bottom
-        let segments = 28
+        let segments = 64
         let roadHalfBottom = w * 0.34
         for i in 0..<segments {
             let t0 = Double(i) / Double(segments)
@@ -208,11 +215,11 @@ struct ContentView: View {
             let cx1 = w / 2 + (bend - game.playerX * 1.15) * roadHalfBottom * pow(t1, 1.4)
             let half0 = roadHalfBottom * pow(t0, 1.15) + 6
             let half1 = roadHalfBottom * pow(t1, 1.15) + 6
-            let band = Int(worldZ * 2.2) % 2 == 0
+            let band = Int(worldZ * 4.4) % 2 == 0
             // Grass stripes
             if band {
                 ctx.fill(Path(CGRect(x: 0, y: y0, width: w, height: y1 - y0 + 1)),
-                         with: .color(.black.opacity(0.07)))
+                         with: .color(.black.opacity(0.13)))
             }
             // Rumble strips
             var strip = Path()
@@ -230,6 +237,24 @@ struct ContentView: View {
             road.addLine(to: CGPoint(x: cx1 - half1, y: y1))
             road.closeSubpath()
             ctx.fill(road, with: .color(band ? Color(white: 0.24) : Color(white: 0.28)))
+            // Asphalt speckle texture
+            if t1 > 0.25 {
+                for k in 0..<6 {
+                    let seed = Double((Int(worldZ * 4.4) * 37 + k * 61) % 100) / 100
+                    let sx = cx0 + (seed * 2 - 1) * half0 * 0.92
+                    let ss = max(1.0, half0 * 0.012)
+                    ctx.fill(Path(CGRect(x: sx, y: y0, width: ss, height: ss)),
+                             with: .color(.white.opacity(0.08)))
+                }
+            }
+            // Edge lines
+            for side in [-1.0, 1.0] {
+                var edge = Path()
+                edge.move(to: CGPoint(x: cx0 + side * half0 * 0.97, y: y0))
+                edge.addLine(to: CGPoint(x: cx1 + side * half1 * 0.97, y: y1))
+                ctx.stroke(edge, with: .color(.white.opacity(0.85)),
+                           lineWidth: max(1.0, half1 * 0.02))
+            }
             // Lane lines
             if band {
                 for laneX in [-0.333, 0.333] {
@@ -249,8 +274,8 @@ struct ContentView: View {
         for i in 0..<segments {
             let t = Double(i) / Double(segments)
             let worldZ = game.distance * 0.06 + t * 6
-            let idx = Int(worldZ * 2.2)
-            guard idx % 4 == 0, t > 0.04 else { continue }
+            let idx = Int(worldZ * 4.4)
+            guard idx % 2 == 0, t > 0.04 else { continue }
             let y = horizon + pow(t, 2.1) * (h - horizon)
             let bend = sin(worldZ * 0.35) * 0.55 + sin(worldZ * 0.12) * 0.4
             let cx = w / 2 + (bend - game.playerX * 1.15) * roadHalfBottom * pow(t, 1.4)
@@ -258,7 +283,7 @@ struct ContentView: View {
             let sc = pow(t, 1.2)
             for side in [-1.0, 1.0] {
                 let x = cx + side * half * 1.28
-                if idx % 8 == 0 {
+                if idx % 4 == 0 {
                     // Lamp post
                     let lh = 150 * sc + 6
                     ctx.fill(Path(CGRect(x: x - 2 * sc - 1, y: y - lh, width: 4 * sc + 2, height: lh)),
@@ -316,7 +341,7 @@ struct ContentView: View {
             }
         }
         drawCar(ctx: &ctx,
-                center: CGPoint(x: w / 2 + game.steerVisual * 26 + (game.nitroActive ? game.shake * 3 : 0), y: h * 0.9),
+                center: CGPoint(x: w / 2 + game.steerVisual * 26 + (game.nitroActive ? game.shake * 3 : 0), y: h * 0.9 + sin(game.distance * 2.2) * game.speed * 4),
                 width: pw, height: ph, sprite: "car-red", tilt: game.steerVisual * 0.05)
         // Vignette
         ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)),
