@@ -1,4 +1,5 @@
 // 改动记录：2026-12-24 新建 tvOS 赛车游戏：伪3D公路、手柄陀螺仪转向、RT油门、LT刹车、A键开始/重开
+// 改动记录：2026-12-24 路面像后退修复：worldZ 距离项取反（条纹向车后流）；路面再细化 96段、条纹频率4.4->10
 // 改动记录：2026-12-24 陀螺数字不变再修：诊断移到开赛前也更新（原 guard running 挡住）、只认 extendedGamepad 手柄（防误读遥控器零值）、诊断显示 gx/gy/gz 全轴
 // 改动记录：2026-12-24 陀螺仪没反应修复：须 sensorsActive=true 才有数据（水果忍者实测），gravity.x 符号取反，HUD 加陀螺诊断值
 // 改动记录：2026-12-24 修复粗糙感：声效接入、路面60段细化+噪点纹理、背景视差滚动、路边物加密、车流相对速度提升、车身振动
@@ -219,20 +220,20 @@ struct ContentView: View {
         ctx.draw(Image("bg"), in: CGRect(x: -w * 0.06 + shift, y: bob - 6, width: w * 1.12, height: h + 12))
 
         // Road segments from horizon to bottom
-        let segments = 64
+        let segments = 96
         let roadHalfBottom = w * 0.34
         for i in 0..<segments {
             let t0 = Double(i) / Double(segments)
             let t1 = Double(i + 1) / Double(segments)
             let y0 = horizon + pow(t0, 2.1) * (h - horizon)
             let y1 = horizon + pow(t1, 2.1) * (h - horizon)
-            let worldZ = game.distance * 0.06 + t0 * 6
+            let worldZ = -game.distance * 0.06 + t0 * 6
             let bend = sin(worldZ * 0.35) * 0.55 + sin(worldZ * 0.12) * 0.4
             let cx0 = w / 2 + (bend - game.playerX * 1.15) * roadHalfBottom * pow(t0, 1.4)
             let cx1 = w / 2 + (bend - game.playerX * 1.15) * roadHalfBottom * pow(t1, 1.4)
             let half0 = roadHalfBottom * pow(t0, 1.15) + 6
             let half1 = roadHalfBottom * pow(t1, 1.15) + 6
-            let band = Int(worldZ * 4.4) % 2 == 0
+            let band = Int(floor(worldZ * 10)) % 2 == 0
             // Grass stripes
             if band {
                 ctx.fill(Path(CGRect(x: 0, y: y0, width: w, height: y1 - y0 + 1)),
@@ -257,7 +258,7 @@ struct ContentView: View {
             // Asphalt speckle texture
             if t1 > 0.25 {
                 for k in 0..<6 {
-                    let seed = Double((Int(worldZ * 4.4) * 37 + k * 61) % 100) / 100
+                    let seed = Double((Int(floor(worldZ * 10)) * 37 + k * 61) % 100) / 100
                     let sx = cx0 + (seed * 2 - 1) * half0 * 0.92
                     let ss = max(1.0, half0 * 0.012)
                     ctx.fill(Path(CGRect(x: sx, y: y0, width: ss, height: ss)),
@@ -290,8 +291,8 @@ struct ContentView: View {
         // Roadside lamps & trees
         for i in 0..<segments {
             let t = Double(i) / Double(segments)
-            let worldZ = game.distance * 0.06 + t * 6
-            let idx = Int(worldZ * 4.4)
+            let worldZ = -game.distance * 0.06 + t * 6
+            let idx = Int(floor(worldZ * 10))
             guard idx % 2 == 0, t > 0.04 else { continue }
             let y = horizon + pow(t, 2.1) * (h - horizon)
             let bend = sin(worldZ * 0.35) * 0.55 + sin(worldZ * 0.12) * 0.4
@@ -324,7 +325,7 @@ struct ContentView: View {
             let t = 1 - car.z
             guard t > 0.02 else { continue }
             let y = horizon + pow(t, 2.1) * (h - horizon)
-            let worldZ = game.distance * 0.06 + t * 6
+            let worldZ = -game.distance * 0.06 + t * 6
             let bend = sin(worldZ * 0.35) * 0.55 + sin(worldZ * 0.12) * 0.4
             let cx = w / 2 + (bend - game.playerX * 1.15) * roadHalfBottom * pow(t, 1.4)
             let half = roadHalfBottom * pow(t, 1.15) + 6
