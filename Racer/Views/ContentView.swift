@@ -1,4 +1,5 @@
 // 改动记录：2026-12-24 新建 tvOS 赛车游戏：伪3D公路、手柄陀螺仪转向、RT油门、LT刹车、A键开始/重开
+// 改动记录：2026-12-24 画质增强（分层远景/云/路灯树木/草地条纹/车身渐变高光/暗角）+ 氮气加速（X/RB，超车积攒、喷火速度线）
 import SwiftUI
 import GameController
 
@@ -26,13 +27,16 @@ final class GameState: ObservableObject {
     var aWasPressed = false
     var gyroZero: Double? = nil
     var gyroSteer: Double = 0
+    var nitro: Double = 0.5        // 0...1
+    var nitroActive = false
+    var shake: Double = 0
     let palette: [Color] = [.blue, .yellow, .green, .purple, .orange, .cyan, .white]
 
     func reset() {
         playerX = 0; speed = 0; distance = 0; curve = 0
         cars = []; spawnTimer = 0.5; score = 0
         crashed = false; running = true
-        gyroZero = nil; gyroSteer = 0
+        gyroZero = nil; gyroSteer = 0; nitro = 0.5; nitroActive = false
     }
 
     func update(now: Date) {
@@ -61,7 +65,10 @@ final class GameState: ObservableObject {
         for i in cars.indices {
             cars[i].z -= (speed - cars[i].speed * 0.55) * dt * 0.55
         }
+        let before = cars.count
         cars.removeAll { $0.z < -0.08 }
+        if cars.count < before && running { nitro = min(1, nitro + 0.18) }  // overtake bonus
+        if !nitroActive { nitro = min(1, nitro + dt * 0.02) }
         for car in cars where car.z < 0.055 && car.z > -0.02 {
             if abs(car.lane - playerX) < 0.34 {
                 crashed = true; running = false
@@ -97,9 +104,14 @@ final class GameState: ObservableObject {
         playerX += steer * dt * (0.9 + speed * 1.1)
         let throttle = Double(pad.rightTrigger.value)
         let brake = Double(pad.leftTrigger.value)
-        if throttle > 0.05 {
+        nitroActive = (pad.buttonX.isPressed || pad.rightShoulder.isPressed) && nitro > 0.01 && speed > 0.3
+        if nitroActive {
+            nitro = max(0, nitro - dt * 0.38)
+            speed = min(1.38, speed + dt * 0.85)
+            shake = Double.random(in: -1...1)
+        } else if throttle > 0.05 {
             speed = min(1.0, speed + throttle * dt * 0.45)
-        } else {
+        } else if !nitroActive {
             speed = max(0.0, speed - dt * 0.12)
         }
         if brake > 0.05 { speed = max(0.0, speed - brake * dt * 1.1) }
@@ -133,7 +145,15 @@ struct ContentView: View {
                 Spacer()
                 Text("最佳 \(game.best)").font(.system(size: 30, weight: .semibold))
                 Spacer()
-                Text("\(Int(game.speed * 240)) km/h")
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text("\(Int(game.speed * 240)) km/h")
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.25)).frame(width: 220, height: 16)
+                        Capsule().fill(game.nitroActive ? Color.orange : Color.cyan)
+                            .frame(width: 220 * game.nitro, height: 16)
+                    }
+                    Text("氮气 X").font(.system(size: 22, weight: .bold)).foregroundStyle(.cyan)
+                }
                     .font(.system(size: 40, weight: .heavy, design: .rounded))
             }
             .foregroundStyle(.white)
@@ -152,7 +172,7 @@ struct ContentView: View {
                 Text("得分 \(game.score)　最佳 \(game.best)")
                     .font(.system(size: 38, weight: .semibold))
             }
-            Text("手柄：倾斜转向　RT 油门　LT 刹车")
+            Text("手柄：倾斜转向　RT 油门　LT 刹车　X 氮气")
                 .font(.system(size: 34))
             Text(game.crashed ? "按 A 键再来一局" : "按 A 键开始")
                 .font(.system(size: 40, weight: .bold))
@@ -175,6 +195,25 @@ struct ContentView: View {
         // Sun
         let sun = CGRect(x: w * 0.72, y: horizon * 0.28, width: 110, height: 110)
         ctx.fill(Path(ellipseIn: sun), with: .color(.yellow.opacity(0.95)))
+        // Clouds (parallax drift)
+        for i in 0..<7 {
+            let cx = (Double(i) * 0.17 + 0.05 - (game.distance * 0.0006).truncatingRemainder(dividingBy: 1.2))
+            let x = (cx < 0 ? cx + 1.2 : cx) * w
+            let y = horizon * (0.12 + Double(i % 3) * 0.16)
+            let cw = w * (0.1 + Double(i % 3) * 0.03)
+            for k in 0..<3 {
+                ctx.fill(Path(ellipseIn: CGRect(x: x + Double(k) * cw * 0.32, y: y + Double(k % 2) * 8,
+                                                width: cw * 0.55, height: cw * 0.2)),
+                         with: .color(.white.opacity(0.75)))
+            }
+        }
+        // Far mountains
+        var fm = Path(); fm.move(to: CGPoint(x: 0, y: horizon))
+        for (fx, fy) in [(0.12, 0.38), (0.28, 0.62), (0.42, 0.34), (0.6, 0.58), (0.78, 0.36), (1.0, 0.55)] {
+            fm.addLine(to: CGPoint(x: w * fx, y: horizon * fy))
+        }
+        fm.addLine(to: CGPoint(x: w, y: horizon)); fm.closeSubpath()
+        ctx.fill(fm, with: .color(.indigo.opacity(0.45)))
         // Mountains
         var m = Path()
         m.move(to: CGPoint(x: 0, y: horizon))
@@ -202,6 +241,10 @@ struct ContentView: View {
             let half0 = roadHalfBottom * pow(t0, 1.15) + 6
             let half1 = roadHalfBottom * pow(t1, 1.15) + 6
             let band = Int(worldZ * 2.2) % 2 == 0
+            // Grass stripes
+            ctx.fill(Path(CGRect(x: 0, y: y0, width: w, height: y1 - y0 + 1)),
+                     with: .color(band ? Color(red: 0.15, green: 0.44, blue: 0.2)
+                                       : Color(red: 0.12, green: 0.38, blue: 0.17)))
             // Rumble strips
             var strip = Path()
             strip.move(to: CGPoint(x: cx0 - half0 * 1.09, y: y0))
@@ -233,6 +276,38 @@ struct ContentView: View {
             }
         }
 
+        // Roadside lamps & trees
+        for i in 0..<segments {
+            let t = Double(i) / Double(segments)
+            let worldZ = game.distance * 0.06 + t * 6
+            let idx = Int(worldZ * 2.2)
+            guard idx % 4 == 0, t > 0.04 else { continue }
+            let y = horizon + pow(t, 2.1) * (h - horizon)
+            let bend = sin(worldZ * 0.35) * 0.55 + sin(worldZ * 0.12) * 0.4
+            let cx = w / 2 + (bend - game.playerX * 1.15) * roadHalfBottom * pow(t, 1.4)
+            let half = roadHalfBottom * pow(t, 1.15) + 6
+            let sc = pow(t, 1.2)
+            for side in [-1.0, 1.0] {
+                let x = cx + side * half * 1.28
+                if idx % 8 == 0 {
+                    // Lamp post
+                    let lh = 150 * sc + 6
+                    ctx.fill(Path(CGRect(x: x - 2 * sc - 1, y: y - lh, width: 4 * sc + 2, height: lh)),
+                             with: .color(Color(white: 0.25)))
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - 9 * sc - 2, y: y - lh - 9 * sc,
+                                                    width: 18 * sc + 4, height: 18 * sc + 4)),
+                             with: .color(.yellow.opacity(0.9)))
+                } else {
+                    // Tree
+                    let th = 120 * sc + 5
+                    ctx.fill(Path(CGRect(x: x - 3 * sc - 1, y: y - th * 0.4, width: 6 * sc + 2, height: th * 0.4)),
+                             with: .color(Color(red: 0.35, green: 0.22, blue: 0.12)))
+                    ctx.fill(Path(ellipseIn: CGRect(x: x - th * 0.32, y: y - th, width: th * 0.64, height: th * 0.72)),
+                             with: .color(Color(red: 0.1, green: 0.4, blue: 0.18)))
+                }
+            }
+        }
+
         // Traffic cars (far to near)
         for car in game.cars.sorted(by: { $0.z > $1.z }) {
             let t = 1 - car.z
@@ -250,9 +325,35 @@ struct ContentView: View {
 
         // Player car
         let pw = w * 0.19, ph = pw * 0.58
+        if game.nitroActive {
+            for sx in [-0.28, 0.28] {
+                let fx = w / 2 + game.steerVisual * 26 + sx * pw
+                let fl = ph * Double.random(in: 0.9...1.5)
+                var flame = Path()
+                flame.move(to: CGPoint(x: fx - pw * 0.07, y: h * 0.9 + ph * 0.42))
+                flame.addLine(to: CGPoint(x: fx + pw * 0.07, y: h * 0.9 + ph * 0.42))
+                flame.addLine(to: CGPoint(x: fx, y: h * 0.9 + ph * 0.42 + fl))
+                flame.closeSubpath()
+                ctx.fill(flame, with: .linearGradient(Gradient(colors: [.cyan, .blue.opacity(0)]),
+                                                      startPoint: CGPoint(x: fx, y: h * 0.9),
+                                                      endPoint: CGPoint(x: fx, y: h * 0.9 + fl)))
+            }
+            // Speed lines
+            for i in 0..<14 {
+                let lx = Double((i * 173) % 100) / 100 * w
+                let ly = Double((i * 269 + Int(game.distance * 14)) % 100) / 100 * h
+                ctx.fill(Path(CGRect(x: lx, y: ly, width: 3, height: 90)),
+                         with: .color(.white.opacity(0.35)))
+            }
+        }
         drawCar(ctx: &ctx,
-                center: CGPoint(x: w / 2 + game.steerVisual * 26, y: h * 0.9),
+                center: CGPoint(x: w / 2 + game.steerVisual * 26 + (game.nitroActive ? game.shake * 3 : 0), y: h * 0.9),
                 width: pw, height: ph, color: .red, tilt: game.steerVisual * 0.05)
+        // Vignette
+        ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)),
+                 with: .radialGradient(Gradient(colors: [.clear, .black.opacity(0.32)]),
+                                       center: CGPoint(x: w / 2, y: h / 2),
+                                       startRadius: w * 0.42, endRadius: w * 0.78))
     }
 
     private func drawCar(ctx: inout GraphicsContext, center: CGPoint,
@@ -272,7 +373,11 @@ struct ContentView: View {
         }
         // Body
         c.fill(Path(roundedRect: CGRect(x: -w * 0.48, y: -h * 0.5, width: w * 0.96, height: h),
-                    cornerRadius: w * 0.16), with: .color(color))
+                    cornerRadius: w * 0.16),
+               with: .linearGradient(Gradient(colors: [color.opacity(0.65), color, color.opacity(0.8)]),
+                                     startPoint: CGPoint(x: -w / 2, y: 0), endPoint: CGPoint(x: w / 2, y: 0)))
+        c.fill(Path(roundedRect: CGRect(x: -w * 0.4, y: -h * 0.46, width: w * 0.8, height: h * 0.16),
+                    cornerRadius: w * 0.08), with: .color(.white.opacity(0.28)))
         // Cabin / rear window
         c.fill(Path(roundedRect: CGRect(x: -w * 0.34, y: -h * 0.42, width: w * 0.68, height: h * 0.42),
                     cornerRadius: w * 0.1), with: .color(Color(white: 0.12)))
