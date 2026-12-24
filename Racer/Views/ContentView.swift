@@ -220,7 +220,7 @@ struct ContentView: View {
         ctx.draw(Image("bg"), in: CGRect(x: -w * 0.06 + shift, y: bob - 6, width: w * 1.12, height: h + 12))
 
         // Road segments from horizon to bottom
-        let segments = 96
+        let segments = 128
         let roadHalfBottom = w * 0.34
         for i in 0..<segments {
             let t0 = Double(i) / Double(segments)
