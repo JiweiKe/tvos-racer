@@ -1,0 +1,69 @@
+# 改动记录：2026-12-18 新建 GitHub Actions tvOS 未签名编译验证
+# 改动记录：2026-12-18 改真机 arm64（appletvos）未签名编译，打包未签名 IPA 并发 GitHub Release，供 atvloadly 免费账号签名侧载
+# 改动记录：2026-12-18 加 concurrency 取消旧排队，只编最新提交（macOS 构建机排队久）
+# 改动记录：2026-12-19 runs-on 改 macos-15-intel（macos-latest 排队久）
+name: Build tvOS
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (tvOS device, unsigned)
+        run: |
+          xcodebuild \
+            -project Racer.xcodeproj \
+            -scheme Racer \
+            -sdk appletvos \
+            -destination 'generic/platform=tvOS' \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find build/Build/Products -maxdepth 2 -name 'Racer.app' | head -1)
+          echo "app: $APP"
+          test -n "$APP"
+          rm -rf Payload Racer-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry Racer-unsigned.ipa Payload
+          ls -lh Racer-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Racer-unsigned-ipa
+          path: Racer-unsigned.ipa
+
+      - name: Create GitHub Release with IPA
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: build-${{ github.run_number }}
+          body: 未签名 tvOS IPA，供 atvloadly 用免费 Apple 账号签名后侧载到 Apple TV。
+          files: Racer-unsigned.ipa

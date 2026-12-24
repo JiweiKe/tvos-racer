@@ -1,0 +1,46 @@
+# 改动记录：2026-12-18 新建 xcodegen 工程描述（tvOS 17+，供 GitHub Actions 生成 .xcodeproj 后编译）
+# 改动记录：2026-12-18 配置 Brand Assets App 图标
+# 改动记录：2026-12-18 修图标结构（1280 独立 App Store imagestack、400 栈补 800x480 2x、Front/Back 双层）并声明 CFBundleIcons
+name: Racer
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    tvOS: "17.0"
+  createIntermediateGroups: true
+targets:
+  Racer:
+    type: application
+    platform: tvOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Racer
+        excludes:
+          - "Info.plist"
+    info:
+      path: Racer/Info.plist
+      properties:
+        CFBundleDisplayName: 极速赛车
+        CFBundleIcons:
+          CFBundlePrimaryIcon: "App Icon & Top Shelf Image"
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.racer
+        TARGETED_DEVICE_FAMILY: "3"
+        SWIFT_VERSION: "5.9"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
+        ENABLE_PREVIEWS: "YES"
+schemes:
+  Racer:
+    build:
+      targets:
+        Racer: all
+    run:
+      config: Debug
+    archive:
+      config: Release
