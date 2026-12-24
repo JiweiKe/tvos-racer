@@ -1,4 +1,5 @@
 // 改动记录：2026-12-24 新建 tvOS 赛车游戏：伪3D公路、手柄陀螺仪转向、RT油门、LT刹车、A键开始/重开
+// 改动记录：2026-12-24 车辆改用生成图片精灵（红/蓝/黄/绿四色尾部图，抠图透明底）
 // 改动记录：2026-12-24 画质增强（分层远景/云/路灯树木/草地条纹/车身渐变高光/暗角）+ 氮气加速（X/RB，超车积攒、喷火速度线）
 import SwiftUI
 import GameController
@@ -8,7 +9,7 @@ struct TrafficCar: Identifiable {
     var lane: Double        // -1...1
     var z: Double           // 1 far ... 0 near
     var speed: Double
-    var color: Color
+    var sprite: String
 }
 
 final class GameState: ObservableObject {
@@ -30,7 +31,7 @@ final class GameState: ObservableObject {
     var nitro: Double = 0.5        // 0...1
     var nitroActive = false
     var shake: Double = 0
-    let palette: [Color] = [.blue, .yellow, .green, .purple, .orange, .cyan, .white]
+    let palette = ["car-blue", "car-yellow", "car-green"]
 
     func reset() {
         playerX = 0; speed = 0; distance = 0; curve = 0
@@ -59,7 +60,7 @@ final class GameState: ObservableObject {
             if !cars.contains(where: { $0.z > 0.85 && abs($0.lane - lane) < 0.1 }) {
                 cars.append(TrafficCar(lane: lane, z: 1.0,
                                        speed: Double.random(in: 0.25...0.45),
-                                       color: palette.randomElement()!))
+                                       sprite: palette.randomElement()!))
             }
         }
         for i in cars.indices {
@@ -320,7 +321,7 @@ struct ContentView: View {
             let carW = half * 0.52
             let carH = carW * 0.62
             drawCar(ctx: &ctx, center: CGPoint(x: cx + car.lane * half, y: y),
-                    width: carW, height: carH, color: car.color, tilt: 0)
+                    width: carW, height: carH, sprite: car.sprite, tilt: 0)
         }
 
         // Player car
@@ -348,7 +349,7 @@ struct ContentView: View {
         }
         drawCar(ctx: &ctx,
                 center: CGPoint(x: w / 2 + game.steerVisual * 26 + (game.nitroActive ? game.shake * 3 : 0), y: h * 0.9),
-                width: pw, height: ph, color: .red, tilt: game.steerVisual * 0.05)
+                width: pw, height: ph, sprite: "car-red", tilt: game.steerVisual * 0.05)
         // Vignette
         ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)),
                  with: .radialGradient(Gradient(colors: [.clear, .black.opacity(0.32)]),
@@ -357,41 +358,14 @@ struct ContentView: View {
     }
 
     private func drawCar(ctx: inout GraphicsContext, center: CGPoint,
-                         width: Double, height: Double, color: Color, tilt: Double) {
+                         width: Double, height: Double, sprite: String, tilt: Double) {
         var c = ctx
         c.translateBy(x: center.x, y: center.y)
         c.rotate(by: .radians(tilt))
         let w = width, h = height
-        // Shadow
-        c.fill(Path(ellipseIn: CGRect(x: -w * 0.52, y: h * 0.28, width: w * 1.04, height: h * 0.3)),
-               with: .color(.black.opacity(0.35)))
-        // Wheels
-        for sx in [-1.0, 1.0] {
-            c.fill(Path(roundedRect: CGRect(x: sx * w * 0.5 - w * 0.07, y: -h * 0.28,
-                                            width: w * 0.14, height: h * 0.62), cornerRadius: w * 0.04),
-                   with: .color(.black))
-        }
-        // Body
-        c.fill(Path(roundedRect: CGRect(x: -w * 0.48, y: -h * 0.5, width: w * 0.96, height: h),
-                    cornerRadius: w * 0.16),
-               with: .linearGradient(Gradient(colors: [color.opacity(0.65), color, color.opacity(0.8)]),
-                                     startPoint: CGPoint(x: -w / 2, y: 0), endPoint: CGPoint(x: w / 2, y: 0)))
-        c.fill(Path(roundedRect: CGRect(x: -w * 0.4, y: -h * 0.46, width: w * 0.8, height: h * 0.16),
-                    cornerRadius: w * 0.08), with: .color(.white.opacity(0.28)))
-        // Cabin / rear window
-        c.fill(Path(roundedRect: CGRect(x: -w * 0.34, y: -h * 0.42, width: w * 0.68, height: h * 0.42),
-                    cornerRadius: w * 0.1), with: .color(Color(white: 0.12)))
-        // Spoiler
-        c.fill(Path(roundedRect: CGRect(x: -w * 0.54, y: h * 0.3, width: w * 1.08, height: h * 0.13),
-                    cornerRadius: w * 0.04), with: .color(.black.opacity(0.85)))
-        // Tail lights
-        for sx in [-1.0, 1.0] {
-            c.fill(Path(roundedRect: CGRect(x: sx * w * 0.4 - w * 0.11, y: h * 0.12,
-                                            width: w * 0.22, height: h * 0.12), cornerRadius: w * 0.03),
-                   with: .color(.red))
-        }
-        // Racing stripe
-        c.fill(Path(CGRect(x: -w * 0.07, y: -h * 0.5, width: w * 0.14, height: h)),
-               with: .color(.white.opacity(0.85)))
+        c.fill(Path(ellipseIn: CGRect(x: -w * 0.52, y: h * 0.3, width: w * 1.04, height: h * 0.28)),
+               with: .color(.black.opacity(0.4)))
+        let img = Image(sprite)
+        c.draw(img, in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
     }
 }
