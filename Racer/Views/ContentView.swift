@@ -1,4 +1,5 @@
 // 改动记录：2026-12-24 新建 tvOS 赛车游戏：伪3D公路、手柄陀螺仪转向、RT油门、LT刹车、A键开始/重开
+// 改动记录：2026-12-24 陀螺全零再修：改 valueChangedHandler 回调存值（轮询读不到，水果忍者同法）、诊断显示 ua/rr/acc 全量、转向用 ua.x+rr.y 积分（Switch模式无gravity分解）
 // 改动记录：2026-12-24 路面像后退修复：worldZ 距离项取反（条纹向车后流）；路面再细化 96段、条纹频率4.4->10
 // 改动记录：2026-12-24 陀螺数字不变再修：诊断移到开赛前也更新（原 guard running 挡住）、只认 extendedGamepad 手柄（防误读遥控器零值）、诊断显示 gx/gy/gz 全轴
 // 改动记录：2026-12-24 陀螺仪没反应修复：须 sensorsActive=true 才有数据（水果忍者实测），gravity.x 符号取反，HUD 加陀螺诊断值
@@ -37,6 +38,12 @@ final class GameState: ObservableObject {
     var nitroActive = false
     var shake: Double = 0
     @Published var gyroDiag = "陀螺: --"
+    var motionAttached = false
+    var mGx = 0.0, mGy = 0.0, mGz = 0.0
+    var mUaX = 0.0, mUaY = 0.0, mUaZ = 0.0
+    var mRrX = 0.0, mRrY = 0.0, mRrZ = 0.0
+    var mAccX = 0.0, mAccY = 0.0, mAccZ = 0.0
+    var motionCallbacks = 0
     let palette = ["car-blue", "car-yellow", "car-green"]
 
     func reset() {
@@ -98,15 +105,24 @@ final class GameState: ObservableObject {
         let a = pad.buttonA.isPressed
         if a && !aWasPressed && !running { reset() }
         aWasPressed = a
-        // Gyro diag always updates, even before race start
-        for ctl in GCController.controllers() {
-            if let m = ctl.motion, !m.sensorsActive { m.sensorsActive = true }
-        }
+        // Gyro: attach valueChangedHandler once (polling gravity stays 0 on Switch-mode pads)
         let gyroCtl = GCController.controllers().first { $0.extendedGamepad != nil && $0.motion != nil }
         if let motion = gyroCtl?.motion {
-            let g = motion.gravity
-            gyroDiag = String(format: "陀螺 %@ gx=%.2f gy=%.2f gz=%.2f 转向=%.2f",
-                              gyroCtl?.vendorName ?? "手柄", g.x, g.y, g.z, gyroSteer)
+            if !motionAttached {
+                motionAttached = true
+                motion.sensorsActive = true
+                motion.valueChangedHandler = { [weak self] m in
+                    guard let self else { return }
+                    self.motionCallbacks += 1
+                    self.mGx = m.gravity.x; self.mGy = m.gravity.y; self.mGz = m.gravity.z
+                    self.mUaX = m.userAcceleration.x; self.mUaY = m.userAcceleration.y; self.mUaZ = m.userAcceleration.z
+                    self.mRrX = m.rotationRate.x; self.mRrY = m.rotationRate.y; self.mRrZ = m.rotationRate.z
+                    self.mAccX = m.acceleration.x; self.mAccY = m.acceleration.y; self.mAccZ = m.acceleration.z
+                }
+            }
+            gyroDiag = String(format: "陀螺 %@ 回调=%d g=(%.2f,%.2f,%.2f) ua=(%.2f,%.2f,%.2f) rr=(%.2f,%.2f,%.2f) acc=(%.2f,%.2f,%.2f)",
+                              gyroCtl?.vendorName ?? "手柄", motionCallbacks,
+                              mGx, mGy, mGz, mUaX, mUaY, mUaZ, mRrX, mRrY, mRrZ, mAccX, mAccY, mAccZ)
         } else {
             gyroDiag = "陀螺: 手柄无motion（检查S档）"
         }
@@ -114,13 +130,19 @@ final class GameState: ObservableObject {
         let stick = Double(pad.leftThumbstick.xAxis.value)
         let dpad = Double(pad.dpad.xAxis.value)
         var steer = abs(stick) > 0.12 ? stick : dpad
-        // Gyro steering: tilt controller left/right (gravity.x), calibrated at race start
-        if let motion = gyroCtl?.motion {
-            let gx = motion.gravity.x
-            if gyroZero == nil && gx != 0 { gyroZero = gx }
-            let raw = -(gx - (gyroZero ?? 0)) * 2.4
-            let target = max(-1.0, min(1.0, abs(raw) < 0.06 ? 0 : raw))
-            gyroSteer += (target - gyroSteer) * 0.35
+        // Gyro steering: gravity tilt if available, else ua/rr integral with spring to center
+        if gyroCtl?.motion != nil {
+            if mGx != 0 || mGy != 0 || mGz != 0 {
+                if gyroZero == nil { gyroZero = mGx }
+                let raw = -(mGx - (gyroZero ?? 0)) * 2.4
+                let target = max(-1.0, min(1.0, abs(raw) < 0.06 ? 0 : raw))
+                gyroSteer += (target - gyroSteer) * 0.35
+            } else {
+                let drive = -(mUaX * 3.0 + mRrY * 0.8)
+                gyroSteer += drive * dt * 2.2
+                gyroSteer += (0 - gyroSteer) * dt * 1.6
+                gyroSteer = max(-1.0, min(1.0, gyroSteer))
+            }
             if abs(stick) <= 0.12 && dpad == 0 { steer = gyroSteer }
         }
         steerVisual = steer
