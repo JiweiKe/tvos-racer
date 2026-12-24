@@ -1,4 +1,5 @@
 // 改动记录：2026-12-24 新建 tvOS 赛车游戏：伪3D公路、手柄陀螺仪转向、RT油门、LT刹车、A键开始/重开
+// 改动记录：2026-12-24 陀螺仪没反应修复：须 sensorsActive=true 才有数据（水果忍者实测），gravity.x 符号取反，HUD 加陀螺诊断值
 // 改动记录：2026-12-24 修复粗糙感：声效接入、路面60段细化+噪点纹理、背景视差滚动、路边物加密、车流相对速度提升、车身振动
 // 改动记录：2026-12-24 背景改用生成风景图（晚霞雪山海滨城市，带视差偏移）
 // 改动记录：2026-12-24 车辆改用生成图片精灵（红/蓝/黄/绿四色尾部图，抠图透明底）
@@ -33,6 +34,7 @@ final class GameState: ObservableObject {
     var nitro: Double = 0.5        // 0...1
     var nitroActive = false
     var shake: Double = 0
+    @Published var gyroDiag = "陀螺: --"
     let palette = ["car-blue", "car-yellow", "car-green"]
 
     func reset() {
@@ -99,10 +101,14 @@ final class GameState: ObservableObject {
         let dpad = Double(pad.dpad.xAxis.value)
         var steer = abs(stick) > 0.12 ? stick : dpad
         // Gyro steering: tilt controller left/right (gravity.x), calibrated at race start
+        for ctl in GCController.controllers() {
+            if let m = ctl.motion, !m.sensorsActive { m.sensorsActive = true }
+        }
         if let motion = GCController.controllers().first(where: { $0.motion != nil })?.motion {
             let gx = motion.gravity.x
-            if gyroZero == nil { gyroZero = gx }
-            let raw = (gx - (gyroZero ?? 0)) * 2.4
+            if gyroZero == nil && gx != 0 { gyroZero = gx }
+            gyroDiag = String(format: "陀螺 gx=%.2f 转向=%.2f", gx, gyroSteer)
+            let raw = -(gx - (gyroZero ?? 0)) * 2.4
             let target = max(-1.0, min(1.0, abs(raw) < 0.06 ? 0 : raw))
             gyroSteer += (target - gyroSteer) * 0.35
             if abs(stick) <= 0.12 && dpad == 0 { steer = gyroSteer }
@@ -168,6 +174,8 @@ struct ContentView: View {
             .padding(.horizontal, 60)
             .padding(.top, 36)
             Spacer()
+            Text(game.gyroDiag).font(.system(size: 24, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.8)).padding(.bottom, 24)
         }
     }
 
