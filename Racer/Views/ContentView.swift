@@ -134,8 +134,8 @@ final class GameState: ObservableObject {
         if gyroCtl?.motion != nil {
             if mGx != 0 || mGy != 0 || mGz != 0 {
                 if gyroZero == nil { gyroZero = mGx }
-                let raw = -(mGx - (gyroZero ?? 0)) * 2.4
-                let target = max(-1.0, min(1.0, abs(raw) < 0.06 ? 0 : raw))
+                let raw = -(mGx - (gyroZero ?? 0)) * 4.5
+                let target = max(-1.0, min(1.0, abs(raw) < 0.02 ? 0 : raw))
                 gyroSteer += (target - gyroSteer) * 0.35
             } else {
                 let drive = -(mUaX * 3.0 + mRrY * 0.8)
@@ -146,7 +146,7 @@ final class GameState: ObservableObject {
             if abs(stick) <= 0.12 && dpad == 0 { steer = gyroSteer }
         }
         steerVisual = steer
-        playerX += steer * dt * (0.9 + speed * 1.1)
+        playerX += steer * dt * (1.3 + speed * 1.5)
         let throttle = Double(pad.rightTrigger.value)
         let brake = Double(pad.leftTrigger.value)
         nitroActive = (pad.buttonX.isPressed || pad.rightShoulder.isPressed) && nitro > 0.01 && speed > 0.3
@@ -154,10 +154,11 @@ final class GameState: ObservableObject {
             nitro = max(0, nitro - dt * 0.38)
             speed = min(1.38, speed + dt * 0.85)
             shake = Double.random(in: -1...1)
-        } else if throttle > 0.05 {
-            speed = min(1.0, speed + throttle * dt * 0.7)
-        } else if !nitroActive {
-            speed = max(0.0, speed - dt * 0.12)
+        } else {
+            // Auto cruise: accelerate to 0.85 hands-free, RT pushes to 1.0
+            let cruise = throttle > 0.05 ? 1.0 : 0.85
+            if speed < cruise { speed = min(cruise, speed + dt * 0.55) }
+            else if speed > cruise && !nitroActive { speed = max(cruise, speed - dt * 0.25) }
         }
         if brake > 0.05 { speed = max(0.0, speed - brake * dt * 1.1) }
         if pad.buttonB.isPressed { speed = max(0.0, speed - dt * 1.4) }
@@ -206,7 +207,7 @@ struct ContentView: View {
             .padding(.horizontal, 60)
             .padding(.top, 36)
             Spacer()
-            Text(game.gyroDiag).font(.system(size: 24, design: .monospaced))
+            Text(game.gyroDiag).font(.system(size: 17, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.8)).padding(.bottom, 24)
         }
     }
